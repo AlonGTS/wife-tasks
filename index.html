@@ -192,9 +192,16 @@
 </head>
 <body>
 
+<div id="login-screen" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:20px" hidden>
+  <div class="page-title">My Tasks</div>
+  <button class="add-btn" onclick="signIn()" style="padding:12px 24px;font-size:14px">Sign in with Google</button>
+</div>
+
+<div id="app-screen" hidden>
 <div class="header">
   <div class="date-line" id="date-line"></div>
   <div class="page-title">My Tasks</div>
+  <button class="lang-btn" onclick="signOutUser()" style="margin-bottom:12px">Sign out</button>
 </div>
 
 <div class="tabs">
@@ -327,9 +334,12 @@
   </div>
 </div>
 
+</div>
+
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc, deleteDoc, setDoc, getDoc, query, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAZqobW-6vKJ3l7oTMHHb6lPBNnWuCGW9w",
@@ -342,6 +352,21 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
+const auth = getAuth(app);
+const provider = new GoogleAuthProvider();
+
+window.signIn = function() {
+  signInWithPopup(auth, provider).catch(e => showToast('Sign-in failed: ' + e.code));
+};
+window.signOutUser = function() { signOut(auth); };
+
+// Show the app only after sign-in; Firestore listeners start only then
+let started = false;
+onAuthStateChanged(auth, user => {
+  document.getElementById('login-screen').hidden = !!user;
+  document.getElementById('app-screen').hidden = !user;
+  if (user) startApp();
+});
 
 let tasks = [], selectedWhen = 'today', pendingCompleteId = null;
 
@@ -349,16 +374,28 @@ let tasks = [], selectedWhen = 'today', pendingCompleteId = null;
 const now = new Date();
 document.getElementById('date-line').textContent = now.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
 
-// Real-time listeners
-onSnapshot(query(collection(db,'tasks'), orderBy('createdAt','asc')), snap => {
-  tasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderTasks();
-});
-
-onSnapshot(query(collection(db,'completed'), orderBy('completedAt','desc')), snap => {
-  const completed = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderHistory(completed);
-});
+// Real-time listeners (started after sign-in)
+function startApp() {
+  if (started) return;
+  started = true;
+  onSnapshot(query(collection(db,'tasks'), orderBy('createdAt','asc')), snap => {
+    tasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderTasks();
+  });
+  onSnapshot(query(collection(db,'completed'), orderBy('completedAt','desc')), snap => {
+    const completed = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderHistory(completed);
+  });
+  onSnapshot(query(collection(db,'notes'), orderBy('createdAt','desc')), snap => {
+    notes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderNotes();
+  });
+  onSnapshot(query(collection(db,'recurring'), orderBy('createdAt','asc')), snap => {
+    recurringTasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderRecurring();
+    checkAndSpawnRecurring();
+  });
+}
 
 // ---- TASKS ----
 window.selectWhen = function(when) {
@@ -627,11 +664,6 @@ function renderHistory(completed) {
 // ---- NOTES ----
 let notes = [], editingNoteId = null;
 
-onSnapshot(query(collection(db,'notes'), orderBy('createdAt','desc')), snap => {
-  notes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderNotes();
-});
-
 window.saveNewNote = async function() {
   const title = document.getElementById('note-title-input').value.trim();
   const body  = document.getElementById('note-body-input').value.trim();
@@ -720,12 +752,6 @@ window.showToast = function(msg) {
 
 // ---- RECURRING ----
 let recurringTasks = [];
-
-onSnapshot(query(collection(db,'recurring'), orderBy('createdAt','asc')), snap => {
-  recurringTasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderRecurring();
-  checkAndSpawnRecurring();
-});
 
 window.updateRecurringUI = function() {
   const freq = document.getElementById('rec-freq').value;
